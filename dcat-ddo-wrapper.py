@@ -2,10 +2,11 @@ from logging import log, INFO
 import requests
 from flask import Flask, jsonify
 from pyld import jsonld
+import os
 
 app = Flask(__name__)
 
-TARGET_API_BASE = "https://aquarius.pontus-x.eu/api/aquarius/assets/ddo/"
+TARGET_API_BASE = os.getenv("TARGET_API_BASE", "https://aquarius.pontus-x.eu/api/aquarius/assets/ddo/")
 
 JSONLD_TRANSFORM_CONTEXT = {
     "@context": {
