@@ -16,6 +16,8 @@ JSONLD_TRANSFORM_CONTEXT = {
         "dct": "http://purl.org/dc/terms/",
         "dcat": "http://www.w3.org/ns/dcat#",
         "xsd": "http://www.w3.org/2001/XMLSchema#",
+        "rdfs": "http://www.w3.org/2000/01/rdf-schema#",
+        "foaf": "http://xmlns.com/foaf/0.1/",
         "id": "@id",
 
         "metadata": "@nest",
@@ -54,7 +56,9 @@ JSONLD_CONTEXT_FRAME = {
         "dcat": "http://www.w3.org/ns/dcat#",
         "skos": "http://www.w3.org/2004/02/skos/core#",
         "xsd": "http://www.w3.org/2001/XMLSchema#",
-        "pontus-x": "https://pontus-x/vocab/"
+        "pontus-x": "https://pontus-x/vocab/",
+        "rdfs": "http://www.w3.org/2000/01/rdf-schema#",
+        "foaf": "http://xmlns.com/foaf/0.1/"
     },
     "@type": [ "dcat:Dataset", "pontus-x:Algorithm" ]
 }
@@ -66,6 +70,8 @@ JSONLD_CONTEXT_OUTPUT = {
         "skos": "http://www.w3.org/2004/02/skos/core#",
         "xsd": "http://www.w3.org/2001/XMLSchema#",
         "pontus-x": "https://pontus-x/vocab/",
+        "rdfs": "http://www.w3.org/2000/01/rdf-schema#",
+        "foaf": "http://xmlns.com/foaf/0.1/"
     }
 }
 
@@ -91,6 +97,43 @@ def fix_uris(obj):
         for item in obj:
             fix_uris(item)
 
+def transform_author_to_agent(obj):
+    if isinstance(obj, dict):
+        if 'author' in obj and isinstance(obj['author'], str):
+            obj['author'] = {
+                "@type": "foaf:Agent",
+                "foaf:name": obj['author']
+            }
+        for k, v in obj.items():
+            transform_author_to_agent(v)
+    elif isinstance(obj, list):
+        for item in obj:
+            transform_author_to_agent(item)
+
+def transform_service_endpoint_to_resource(obj):
+    if isinstance(obj, dict):
+        if 'serviceEndpoint' in obj and isinstance(obj['serviceEndpoint'], str):
+            obj['dct:title'] = obj['serviceEndpoint']
+            obj['serviceEndpoint'] = {
+                "@id": obj['serviceEndpoint'],
+                "@type": "rdfs:Resource"
+            }
+        for k, v in obj.items():
+            transform_service_endpoint_to_resource(v)
+    elif isinstance(obj, list):
+        for item in obj:
+            transform_service_endpoint_to_resource(item)
+
+def remove_empty_credentials(obj):
+    if isinstance(obj, dict):
+        if 'credentials' in obj and obj['credentials'] == {'allow': [], 'deny': []}:
+            del obj['credentials']
+        for k, v in obj.items():
+            remove_empty_credentials(v)
+    elif isinstance(obj, list):
+        for item in obj:
+            remove_empty_credentials(item)
+
 @app.route('/api/aquarius/assets/ddo/<assed_did>', methods=['GET'])
 def proxy(assed_did):
     try:
@@ -100,6 +143,9 @@ def proxy(assed_did):
         ddo = response.json()
         capitalize_type_values(ddo)
         fix_uris(ddo)
+        remove_empty_credentials(ddo)
+        transform_author_to_agent(ddo)
+        transform_service_endpoint_to_resource(ddo)
         ddo["@context"] = JSONLD_TRANSFORM_CONTEXT["@context"]
         expanded = jsonld.expand(ddo)
         framed = jsonld.frame(expanded, JSONLD_CONTEXT_FRAME)
