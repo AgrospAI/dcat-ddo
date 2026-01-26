@@ -18,6 +18,8 @@ JSONLD_TRANSFORM_CONTEXT = {
         "xsd": "http://www.w3.org/2001/XMLSchema#",
         "rdfs": "http://www.w3.org/2000/01/rdf-schema#",
         "foaf": "http://xmlns.com/foaf/0.1/",
+        "skos": "http://www.w3.org/2004/02/skos/core#",
+        "geo": "http://www.opengis.net/ont/geosparql#",
         "id": "@id",
 
         "metadata": "@nest",
@@ -58,7 +60,8 @@ JSONLD_CONTEXT_FRAME = {
         "xsd": "http://www.w3.org/2001/XMLSchema#",
         "pontus-x": "https://pontus-x/vocab/",
         "rdfs": "http://www.w3.org/2000/01/rdf-schema#",
-        "foaf": "http://xmlns.com/foaf/0.1/"
+        "foaf": "http://xmlns.com/foaf/0.1/",
+        "geo": "http://www.opengis.net/ont/geosparql#"
     },
     "@type": [ "dcat:Dataset", "pontus-x:Algorithm" ]
 }
@@ -71,7 +74,8 @@ JSONLD_CONTEXT_OUTPUT = {
         "xsd": "http://www.w3.org/2001/XMLSchema#",
         "pontus-x": "https://pontus-x/vocab/",
         "rdfs": "http://www.w3.org/2000/01/rdf-schema#",
-        "foaf": "http://xmlns.com/foaf/0.1/"
+        "foaf": "http://xmlns.com/foaf/0.1/",
+        "geo": "http://www.opengis.net/ont/geosparql#"
     }
 }
 
