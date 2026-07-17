@@ -1,0 +1,13 @@
+services:
+  shacl-validator:
+    image: isaitb/shacl-validator:latest
+    container_name: dcat-validator
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./validator/resources:/validator/resources
+    environment:
+      - validator.resourceRoot=/validator/resources/
+      - validator.allowUriInputs=true
+      - validator.allowedUriInputs=https://dcat.agrospai.udl.cat,https://ocean-node-vm1.oceanenterprise.io
+    restart: unless-stopped
