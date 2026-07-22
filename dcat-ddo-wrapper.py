@@ -20,11 +20,14 @@ JSONLD_TRANSFORM_CONTEXT = {
         "foaf": "http://xmlns.com/foaf/0.1/",
         "skos": "http://www.w3.org/2004/02/skos/core#",
         "geo": "http://www.opengis.net/ont/geosparql#",
-        "id": "@id",
+        "bna": "http://data.europa.eu/bna/",
+        "vcard": "http://www.w3.org/2006/vcard/ns#",
+        "r5r": "http://data.europa.eu/r5r/",
+        "eli": "http://data.europa.eu/eli/ontology#",
 
+        "id": "@id",
         "metadata": "@nest",
         "additionalInformation": "@nest",
-
         "name": "dct:title",
         "author": "dct:creator",
         "description": "dct:description",
@@ -61,7 +64,11 @@ JSONLD_CONTEXT_FRAME = {
         "pontus-x": "https://pontus-x/vocab/",
         "rdfs": "http://www.w3.org/2000/01/rdf-schema#",
         "foaf": "http://xmlns.com/foaf/0.1/",
-        "geo": "http://www.opengis.net/ont/geosparql#"
+        "geo": "http://www.opengis.net/ont/geosparql#",
+        "bna": "http://data.europa.eu/bna/",
+        "vcard": "http://www.w3.org/2006/vcard/ns#",
+        "r5r": "http://data.europa.eu/r5r/",
+        "eli": "http://data.europa.eu/eli/ontology#"
     },
     "@type": [ "dcat:Dataset", "pontus-x:Algorithm" ]
 }
@@ -75,7 +82,11 @@ JSONLD_CONTEXT_OUTPUT = {
         "pontus-x": "https://pontus-x/vocab/",
         "rdfs": "http://www.w3.org/2000/01/rdf-schema#",
         "foaf": "http://xmlns.com/foaf/0.1/",
-        "geo": "http://www.opengis.net/ont/geosparql#"
+        "geo": "http://www.opengis.net/ont/geosparql#",
+        "bna": "http://data.europa.eu/bna/",
+        "vcard": "http://www.w3.org/2006/vcard/ns#",
+        "r5r": "http://data.europa.eu/r5r/",
+        "eli": "http://data.europa.eu/eli/ontology#"
     }
 }
 
@@ -138,6 +149,31 @@ def remove_empty_credentials(obj):
         for item in obj:
             remove_empty_credentials(item)
 
+def propagate_hvd_to_service(obj, hvdCategory=None, applicableLegislation=None, creator=None):
+    SERVICE_TYPES = ['dcat:DataService', 'https://www.w3.org/ns/dcat#DataService']
+    if isinstance(obj, dict):
+        if obj.get('@type') in SERVICE_TYPES:
+            if hvdCategory:
+                obj['r5r:hvdCategory'] = hvdCategory
+            if applicableLegislation:
+                obj['r5r:applicableLegislation'] = applicableLegislation
+            if creator:
+                obj['dcat:contactPoint'] = {
+                    "@type": "vcard:Kind",
+                    "vcard:fn": creator.get('foaf:name', '')
+                }
+            endpoint_url = obj.get('dcat:endpointURL')
+            if isinstance(endpoint_url, dict) and '@id' in endpoint_url:
+                obj['foaf:page'] = {
+                    "@id": endpoint_url['@id'],
+                    "@type": "foaf:Document"
+                }
+        for k, v in obj.items():
+            propagate_hvd_to_service(v, hvdCategory, applicableLegislation, creator)
+    elif isinstance(obj, list):
+        for item in obj:
+            propagate_hvd_to_service(item, hvdCategory, applicableLegislation, creator)
+
 @app.route('/api/aquarius/assets/ddo/<assed_did>', methods=['GET'])
 def proxy(assed_did):
     try:
@@ -154,6 +190,12 @@ def proxy(assed_did):
         expanded = jsonld.expand(ddo)
         framed = jsonld.frame(expanded, JSONLD_CONTEXT_FRAME)
         compacted = jsonld.compact(framed, JSONLD_CONTEXT_OUTPUT)
+        creator = compacted.get('dct:creator', {})
+        if isinstance(creator, list):
+            creator = creator[0] if creator else {}
+        hvdCategory = compacted.get('r5r:hvdCategory')
+        applicableLegislation = compacted.get('r5r:applicableLegislation')
+        propagate_hvd_to_service(compacted, hvdCategory, applicableLegislation, creator)
         return jsonify(compacted), 200, {'Content-Type': 'application/ld+json'}
     except requests.exceptions.RequestException as e:
         return jsonify({
