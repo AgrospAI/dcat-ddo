@@ -119,16 +119,6 @@ The repository includes a Docker-based validation service based on the [European
 | `hvd` | DCAT-AP HVD 3.0.0 | `shapes/hvd-SHACL.ttl` |
 | `geodcat-hvd` | GeoDCAT-AP + HVD (combined) | Both `shapes/geodcat-ap-SHACL.ttl` and `shapes/hvd-SHACL.ttl` |
 
-The combined `geodcat-hvd` validation type applies both shape sets and is therefore the recommended validation mode when a dataset is intended to conform simultaneously to GeoDCAT-AP and the HVD ## SHACL validation
-
-The repository includes a Docker-based validation service based on the [European Commission's SHACL Validator](https://github.com/ISAITB/shacl-validator). The validator is configured as a dedicated `dcat` domain and provides three validation profiles:
-
-| Validation type | Profile | SHACL shapes |
-|---|---|---|
-| `geodcat` | GeoDCAT-AP 3.0 | `shapes/geodcat-ap-SHACL.ttl` |
-| `hvd` | DCAT-AP HVD 3.0.0 | `shapes/hvd-SHACL.ttl` |
-| `geodcat-hvd` | GeoDCAT-AP + HVD (combined) | Both `shapes/geodcat-ap-SHACL.ttl` and `shapes/hvd-SHACL.ttl` |
-
 The combined `geodcat-hvd` validation type applies both shape sets and is therefore the recommended validation mode when a dataset is intended to conform simultaneously to GeoDCAT-AP and the HVD profile.
 
 ### Validator configuration
