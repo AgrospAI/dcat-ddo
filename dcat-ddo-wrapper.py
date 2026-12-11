@@ -6,7 +6,7 @@ import os
 
 app = Flask(__name__)
 
-TARGET_API_BASE = os.getenv("TARGET_API_BASE", "https://aquarius.pontus-x.eu/api/aquarius/assets/ddo/")
+TARGET_API_BASE = os.getenv("TARGET_API_BASE", "https://ocean-node.agrospai.udl.cat/api/aquarius/assets/ddo/")
 
 JSONLD_TRANSFORM_CONTEXT = {
     "@context": {
@@ -38,6 +38,8 @@ JSONLD_TRANSFORM_CONTEXT = {
         "credentials": "dct:accessRights",
         "copyrightHolder": "dct:rightsHolder",
         "serviceEndpoint": "dcat:endpointURL",
+        "accessURL": "dcat:accessURL",
+        "distributions": "dcat:distribution",
         "created": {
             "@id": "dct:issued",
             "@type": "xsd:dateTime"
@@ -51,7 +53,9 @@ JSONLD_TRANSFORM_CONTEXT = {
             "@type": "@id"
         },
         "Dataset": "dcat:Dataset",
-        "Compute": "dcat:DataService"
+        "Compute": "dcat:DataService",
+        "Distribution": "dcat:Distribution",
+        "accessService": "dcat:accessService"
     }
 }
 
@@ -90,6 +94,109 @@ JSONLD_CONTEXT_OUTPUT = {
     }
 }
 
+def normalize_v5_ddo(ddo):
+    """Flatten an Aquarius DDO v5.x (Verifiable Credential) into the flat
+    structure expected by the JSON-LD transformation context.
+
+    v5 layout:
+        {
+          "@context": ["https://www.w3.org/ns/credentials/v2"],
+          "id": "did:ope:...",
+          "version": "5.0.0",
+          "credentialSubject": {
+            "id": "did:ope:...",
+            "metadata": {"type": "dataset", "name": ..., "author": ...,
+                         "tags": [...], "license": {"name": url},
+                         "description": {"@value": ..., "@language": ...},
+                         "additionalInformation": {...}},
+            "services": [{"type": "access"|"compute", ...}],
+            "credentials": {...}
+          }
+        }
+    """
+    subject = ddo.get('credentialSubject') or {}
+    metadata = dict(subject.get('metadata') or {})
+
+    flat = {
+        'id': subject.get('id') or ddo.get('id'),
+        'type': metadata.get('type', 'dataset'),
+    }
+
+    for key in ('name', 'author', 'description', 'tags', 'categories',
+                'created', 'updated', 'copyrightHolder'):
+        value = metadata.get(key)
+        if key == 'description' and isinstance(value, dict):
+            # @direction is not needed and is rejected by some RDF parsers.
+            value = {k: v for k, v in value.items() if k != '@direction'}
+        if value not in (None, '', [], {}):
+            flat[key] = value
+
+    # DDO/VC "version" is the metadata schema version, not the dataset
+    # version; only expose it when the publisher set a dataset-level version.
+    dataset_version = metadata.get('version')
+    if dataset_version and dataset_version != ddo.get('version'):
+        flat['version'] = dataset_version
+
+    # license: v5 uses {"name": url}, v4 a plain string; expose a
+    # dct:LicenseDocument node (SHACL expects a resource, not a literal).
+    license_value = metadata.get('license')
+    if isinstance(license_value, dict):
+        license_value = license_value.get('name')
+    if license_value:
+        flat['license'] = {'@id': license_value, '@type': 'dct:LicenseDocument'}
+
+    # Additional information carries GeoDCAT-AP / HVD properties; drop the
+    # embedded JSON-LD context (already declared by the wrapper) and
+    # Gaia-X-specific noise.
+    additional_information = metadata.get('additionalInformation') or {}
+    if isinstance(additional_information, dict):
+        additional_information = dict(additional_information)
+        additional_information.pop('@context', None)
+        additional_information.pop('gaiaXInformation', None)
+        if additional_information:
+            flat['additionalInformation'] = additional_information
+
+    # Any remaining metadata fields are kept as nested additional metadata.
+    consumed = {'type', 'name', 'author', 'description', 'tags', 'categories',
+                'created', 'updated', 'copyrightHolder', 'license', 'version',
+                'additionalInformation'}
+    leftovers = {k: v for k, v in metadata.items()
+                 if k not in consumed and v not in (None, '', [], {})}
+    if leftovers:
+        flat.setdefault('additionalInformation', {}).update(leftovers)
+
+    # Access credentials become a typed dct:RightsStatement node so that the
+    # optional class constraint on dcat:Dataset/dcat:distribution is met.
+    credentials = subject.get('credentials')
+    if credentials and credentials not in ({'allow': [], 'deny': []}, {}):
+        flat['credentials'] = dict(credentials, **{'@type': 'dct:RightsStatement'})
+
+    # Services: access-style services become dcat:Distribution nodes
+    # (dcat:accessURL), computational services become dcat:DataService nodes
+    # (dcat:endpointURL). Non-DCAT technical fields are dropped.
+    distributions, services = [], []
+    for service in subject.get('services') or []:
+        service = dict(service)
+        service_type = str(service.pop('type', 'access')).lower()
+        for noise in ('files', 'datatokenAddress', 'timeout', 'state',
+                      'consumerParameters', 'compute', 'parameters', 'cost'):
+            service.pop(noise, None)
+        service.pop('credentials', None)
+        if service_type == 'compute':
+            service['type'] = 'Compute'
+            services.append(service)
+        else:
+            service['type'] = 'Distribution'
+            if isinstance(service.get('serviceEndpoint'), str):
+                service['accessURL'] = service.pop('serviceEndpoint')
+            distributions.append(service)
+    if distributions:
+        flat['distributions'] = distributions
+    if services:
+        flat['services'] = services
+
+    return flat
+
 def capitalize_type_values(obj):
     if isinstance(obj, dict):
         for k, v in obj.items():
@@ -119,6 +226,11 @@ def transform_author_to_agent(obj):
                 "@type": "foaf:Agent",
                 "foaf:name": obj['author']
             }
+        if isinstance(obj.get('copyrightHolder'), str) and obj['copyrightHolder']:
+            obj['copyrightHolder'] = {
+                "@type": "foaf:Agent",
+                "foaf:name": obj['copyrightHolder']
+            }
         for k, v in obj.items():
             transform_author_to_agent(v)
     elif isinstance(obj, list):
@@ -128,9 +240,15 @@ def transform_author_to_agent(obj):
 def transform_service_endpoint_to_resource(obj):
     if isinstance(obj, dict):
         if 'serviceEndpoint' in obj and isinstance(obj['serviceEndpoint'], str):
-            obj['dct:title'] = obj['serviceEndpoint']
+            if 'dct:title' not in obj and 'name' not in obj:
+                obj['dct:title'] = obj['serviceEndpoint']
             obj['serviceEndpoint'] = {
                 "@id": obj['serviceEndpoint'],
+                "@type": "rdfs:Resource"
+            }
+        if 'accessURL' in obj and isinstance(obj['accessURL'], str):
+            obj['accessURL'] = {
+                "@id": obj['accessURL'],
                 "@type": "rdfs:Resource"
             }
         for k, v in obj.items():
@@ -149,10 +267,13 @@ def remove_empty_credentials(obj):
         for item in obj:
             remove_empty_credentials(item)
 
-def propagate_hvd_to_service(obj, hvdCategory=None, applicableLegislation=None, creator=None):
-    SERVICE_TYPES = ['dcat:DataService', 'https://www.w3.org/ns/dcat#DataService']
+def propagate_hvd_to_service(obj, hvdCategory=None, applicableLegislation=None, creator=None, license=None):
+    SERVICE_TYPES = {'dcat:DataService', 'https://www.w3.org/ns/dcat#DataService'}
+    DISTRIBUTION_TYPES = {'dcat:Distribution', 'https://www.w3.org/ns/dcat#Distribution'}
     if isinstance(obj, dict):
-        if obj.get('@type') in SERVICE_TYPES:
+        types = obj.get('@type')
+        types = set(types) if isinstance(types, list) else {types}
+        if types & SERVICE_TYPES:
             if hvdCategory:
                 obj['r5r:hvdCategory'] = hvdCategory
             if applicableLegislation:
@@ -166,13 +287,28 @@ def propagate_hvd_to_service(obj, hvdCategory=None, applicableLegislation=None, 
             if isinstance(endpoint_url, dict) and '@id' in endpoint_url:
                 obj['foaf:page'] = {
                     "@id": endpoint_url['@id'],
-                    "@type": "foaf:Document"
+                    "@type": ["foaf:Document", "rdfs:Resource"]
+                }
+        elif types & DISTRIBUTION_TYPES:
+            # The DCAT-AP HVD shapes require applicableLegislation (and allow
+            # hvdCategory/license) on distributions as well.
+            if applicableLegislation:
+                obj['r5r:applicableLegislation'] = applicableLegislation
+            if hvdCategory:
+                obj['r5r:hvdCategory'] = hvdCategory
+            if license and 'dct:license' not in obj:
+                obj['dct:license'] = license
+            access_url = obj.get('dcat:accessURL')
+            if isinstance(access_url, dict) and '@id' in access_url:
+                obj['foaf:page'] = {
+                    "@id": access_url['@id'],
+                    "@type": ["foaf:Document", "rdfs:Resource"]
                 }
         for k, v in obj.items():
-            propagate_hvd_to_service(v, hvdCategory, applicableLegislation, creator)
+            propagate_hvd_to_service(v, hvdCategory, applicableLegislation, creator, license)
     elif isinstance(obj, list):
         for item in obj:
-            propagate_hvd_to_service(item, hvdCategory, applicableLegislation, creator)
+            propagate_hvd_to_service(item, hvdCategory, applicableLegislation, creator, license)
 
 @app.route('/api/aquarius/assets/ddo/<assed_did>', methods=['GET'])
 def proxy(assed_did):
@@ -181,6 +317,8 @@ def proxy(assed_did):
         response = requests.get(f"{TARGET_API_BASE}/{assed_did}")
         response.raise_for_status()
         ddo = response.json()
+        if 'credentialSubject' in ddo:
+            ddo = normalize_v5_ddo(ddo)
         capitalize_type_values(ddo)
         fix_uris(ddo)
         remove_empty_credentials(ddo)
@@ -195,7 +333,8 @@ def proxy(assed_did):
             creator = creator[0] if creator else {}
         hvdCategory = compacted.get('r5r:hvdCategory')
         applicableLegislation = compacted.get('r5r:applicableLegislation')
-        propagate_hvd_to_service(compacted, hvdCategory, applicableLegislation, creator)
+        license = compacted.get('dct:license')
+        propagate_hvd_to_service(compacted, hvdCategory, applicableLegislation, creator, license)
         return jsonify(compacted), 200, {'Content-Type': 'application/ld+json'}
     except requests.exceptions.RequestException as e:
         return jsonify({

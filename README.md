@@ -14,10 +14,11 @@ Consequently, the wrapper provides a **DCAT representation with GeoDCAT-AP and H
 
 | Transformation layer | Purpose | Examples |
 |---|---|---|
+| **DDO version normalization** | Detects the DDO version and flattens newer DDOs into the structure expected by the mapping. DDO v5.x (Aquarius/Ocean v5) is a Verifiable Credential whose content lives under `credentialSubject` and `credentialSubject.metadata`; the wrapper lifts these fields to the root before mapping. Legacy flat DDOs (v4.x) are processed unchanged. | `credentialSubject.id → @id`, `credentialSubject.metadata.name → dct:title`, `credentialSubject.services → dcat:distribution` / services |
 | **DDO → DCAT core mapping** | Converts native DDO properties into standard catalogue metadata. | `name → dct:title`, `description → dct:description`, `tags → dcat:keyword`, `categories → dcat:theme`, `license → dct:license`, `created → dct:issued`, `updated → dct:modified` |
 | **DDO additional metadata → GeoDCAT-AP** | Provides geospatial concepts that are not represented by native DDO attributes. Values can be supplied through `metadata` or `additionalInformation` and exposed at the dataset root. | `geodcatap:referenceSystem`, `geodcatap:topicCategory`, `geodcatap:resourceType`, `geodcatap:serviceProtocol`, `geodcatap:serviceType` |
 | **DDO/additional metadata → HVD profile** | Adds metadata required to classify and describe High-Value Datasets and propagates relevant information to associated services. | `r5r:hvdCategory`, `r5r:applicableLegislation`, `dcat:contactPoint` |
-| **Resource/service transformation** | Represents DDO datasets and computational resources using the corresponding DCAT classes and service properties. | `Dataset → dcat:Dataset`, `Compute → dcat:DataService`, `serviceEndpoint → dcat:endpointURL` |
+| **Resource/service transformation** | Represents DDO datasets and computational resources using the corresponding DCAT classes and service properties. | `Dataset → dcat:Dataset`, `Compute → dcat:DataService`, `access → dcat:Distribution`, `serviceEndpoint → dcat:endpointURL`, `access service endpoint → dcat:accessURL` |
 | **JSON-LD normalization and enrichment** | Normalizes identifiers and dates, creates RDF agents/resources, frames the JSON-LD output and performs service-level enrichment. | `urn:` identifiers, `foaf:Agent`, `rdfs:Resource`, `foaf:page`, HVD propagation |
 
 ## Detailed DDO transformation
@@ -29,7 +30,7 @@ Consequently, the wrapper provides a **DCAT representation with GeoDCAT-AP and H
 | **Description** | `description` | `dct:description` | Dataset | Direct mapping to the Dublin Core description property. |
 | **Keywords** | `tags` | `dcat:keyword` | Dataset | DDO tags are mapped to DCAT keywords. |
 | **Theme / category** | `categories` | `dcat:theme` | Dataset | DDO categories are mapped to the DCAT thematic classification property. |
-| **License** | `license` | `dct:license` | Dataset | Represents the dataset licence. |
+| **License** | `license` | `dct:license` → `dct:LicenseDocument` | Dataset | Represents the dataset licence. DDO v5 stores it as `{"name": url}`; the wrapper exposes it as a `dct:LicenseDocument` resource node. |
 | **Version** | `version` | `dcat:version` | Dataset | Represents the dataset version. |
 | **Access rights** | `credentials` | `dct:accessRights` | Dataset / resource | DDO access credentials are represented as access-rights metadata. Empty `allow`/`deny` structures are removed during preprocessing. |
 | **Rights holder** | `copyrightHolder` | `dct:rightsHolder` | Dataset | Represents ownership or rights-holder information. |
@@ -38,6 +39,8 @@ Consequently, the wrapper provides a **DCAT representation with GeoDCAT-AP and H
 | **Creator** | `author` | `dct:creator` → `foaf:Agent` | Dataset | A string-valued DDO author is transformed into a `foaf:Agent` with `foaf:name`. |
 | **Dataset type** | `type = Dataset` | `@type → dcat:Dataset` | Dataset | A DDO resource of type `Dataset` is represented as a `dcat:Dataset`. |
 | **Computational/service type** | `type = Compute` | `@type → dcat:DataService` | Service | A DDO resource of type `Compute` is represented as a `dcat:DataService`. |
+| **Distribution type** | `type = Access` (DDO v5 `services[].type = "access"`) | `@type → dcat:Distribution` | Distribution | Access-style services are represented as `dcat:Distribution` nodes linked from the dataset via `dcat:distribution`. |
+| **Distribution access URL** | `serviceEndpoint` (access service) | `dcat:accessURL` | `dcat:Distribution` | The access endpoint is converted into an RDF resource with `@id` and `rdfs:Resource`. |
 | **Service endpoint** | `serviceEndpoint` | `dcat:endpointURL` | `dcat:DataService` | The endpoint is converted into an RDF resource with `@id` and `rdfs:Resource`. |
 | **Service endpoint page** | `serviceEndpoint` | `foaf:page` | `dcat:DataService` | The endpoint is additionally represented as a `foaf:Document`. |
 | **Service contact** | `author` | `dcat:contactPoint` + `vcard:Kind` | `dcat:DataService` | Dataset creator information is propagated to associated data services as a service-level contact point. |
@@ -77,7 +80,7 @@ Therefore, the transformation is **extensible rather than limited to a one-to-on
 
 ## HVD-specific service enrichment
 
-The HVD transformation includes an additional post-processing step. When `r5r:hvdCategory` and/or `r5r:applicableLegislation` are present in the transformed dataset, the wrapper propagates these properties to associated `dcat:DataService` resources.
+The HVD transformation includes an additional post-processing step. When `r5r:hvdCategory` and/or `r5r:applicableLegislation` are present in the transformed dataset, the wrapper propagates these properties to associated `dcat:DataService` and `dcat:Distribution` resources.
 
 The wrapper also propagates creator information as a `dcat:contactPoint` for the service. This ensures that information relevant to the HVD classification of a dataset is also available when the resource is described as a data service.
 
@@ -257,6 +260,29 @@ If the validator configuration or SHACL resources have been modified, restart th
 docker compose down
 docker compose up -d
 ```
+
+### Validating from the command line
+
+The repository includes `validate-ddo.py`, which fetches a DDO through a running
+`dcat-ddo` wrapper and submits the generated JSON-LD to the SHACL validator:
+
+```bash
+# terminal 1: the wrapper, pointing at the Aquarius/DDO source
+TARGET_API_BASE="https://ocean-node.agrospai.udl.cat/api/aquarius/assets/ddo/" \
+  python dcat-ddo-wrapper.py
+
+# terminal 2: the validator
+docker compose up -d
+
+# terminal 3: transform + validate (default profile: geodcat-hvd)
+python validate-ddo.py did:ope:79389e59831dfc30642c21c439d192b8e2f00f8119ce01a2b9d4d7d658676377 \
+  --type geodcat-hvd --save ddo-geodcat.jsonld
+```
+
+The script exits with status `0` when the SHACL report contains no errors and
+`1` otherwise, so it can be used in CI pipelines. `--type` accepts `geodcat`,
+`hvd` or `geodcat-hvd`, and `--wrapper` / `--validator` select the service
+endpoints (defaults: `http://localhost:8000` and `http://localhost:8080`).
 
 ### Validation workflow
 
