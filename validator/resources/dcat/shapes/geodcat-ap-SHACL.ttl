@@ -13,9 +13,6 @@
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
 
 <https://semiceu.github.io/GeoDCAT-AP/releases/3.0.0> 
-  owl:imports <http://spdx.org/rdf/terms> ;
-  owl:imports <https://www.iana.org/assignments/media-types> ;
-  owl:imports <http://publications.europa.eu/resource/authority/language> ;
   rdfs:member <https://semiceu.github.io/GeoDCAT-AP/releases/3.0.0#eli:LegalResourceShape>,
     <https://semiceu.github.io/GeoDCAT-AP/releases/3.0.0#dct:FrequencyShape>,
     <https://semiceu.github.io/GeoDCAT-AP/releases/3.0.0#dct:LicenseDocumentShape>,

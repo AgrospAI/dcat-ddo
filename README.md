@@ -135,13 +135,9 @@ validator/
 └── resources/
     └── dcat/
         ├── config.properties
-        ├── shapes/
-        │   ├── geodcat-ap-SHACL.ttl
-        │   └── hvd-SHACL.ttl
-        └── ontologies/
-            ├── spdx-ontology.owl.ttl
-            ├── media-types.ttl
-            └── linguistic-systems.ttl
+        └── shapes/
+            ├── geodcat-ap-SHACL.ttl
+            └── hvd-SHACL.ttl
 ```
 
 The `dcat` domain is configured in `config.properties`. The relevant configuration associates each validation type with its corresponding SHACL shape graph:

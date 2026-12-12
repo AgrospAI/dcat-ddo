@@ -219,6 +219,73 @@ def fix_uris(obj):
         for item in obj:
             fix_uris(item)
 
+def _label_of(node):
+    """Best available human-readable name of a node (label/prefLabel/value)."""
+    for key in ('rdfs:label', 'skos:prefLabel', 'http://www.w3.org/2000/01/rdf-schema#label',
+                'http://www.w3.org/2004/02/skos/core#prefLabel'):
+        value = node.get(key)
+        if isinstance(value, list):
+            value = value[0] if value else None
+        if isinstance(value, dict):
+            value = value.get('@value')
+        if isinstance(value, str) and value:
+            return value
+    identifier = node.get('@id')
+    if isinstance(identifier, str):
+        return identifier.rstrip('/').rsplit('/', 1)[-1] or identifier
+    return None
+
+def _add_type(node, type_value):
+    current = node.get('@type')
+    if current is None:
+        node['@type'] = type_value
+    elif isinstance(current, list):
+        if type_value not in current:
+            current.append(type_value)
+    elif current != type_value:
+        node['@type'] = [current, type_value]
+
+# Properties whose values must be instances of a specific class for the
+# GeoDCAT-AP / DCAT-AP SHACL shapes (sh:class constraints). The official
+# shape graphs used to rely on owl:imports of external ontologies (SPDX,
+# IANA media types, EU linguistic systems) that declared such instances;
+# instead the wrapper emits the typing triples itself so the output is
+# self-describing and validates against unmodified shapes anywhere.
+CLASS_CONSTRAINED_PROPERTIES = {
+    'skos:inScheme': 'skos:ConceptScheme',
+    'http://www.w3.org/2004/02/skos/core#inScheme': 'skos:ConceptScheme',
+    'dct:language': 'dct:LinguisticSystem',
+    'http://purl.org/dc/terms/language': 'dct:LinguisticSystem',
+    'dct:format': 'dct:MediaTypeOrExtent',
+    'http://purl.org/dc/terms/format': 'dct:MediaTypeOrExtent',
+    'dcat:mediaType': 'dct:MediaType',
+    'http://www.w3.org/ns/dcat#mediaType': 'dct:MediaType',
+    'http://spdx.org/rdf/terms#checksum': 'http://spdx.org/rdf/terms#Checksum',
+    'http://spdx.org/rdf/terms#algorithm': 'http://spdx.org/rdf/terms#ChecksumAlgorithm',
+}
+
+def type_constrained_nodes(obj):
+    """Type resource nodes that SHACL class constraints require, and give
+    skos:ConceptScheme nodes the mandatory dct:title (minCount 1)."""
+    if isinstance(obj, dict):
+        for key, value in obj.items():
+            required_type = CLASS_CONSTRAINED_PROPERTIES.get(key)
+            if required_type:
+                items = value if isinstance(value, list) else [value]
+                for item in items:
+                    if isinstance(item, dict):
+                        _add_type(item, required_type)
+                        if required_type == 'skos:ConceptScheme' and \
+                                'dct:title' not in item and \
+                                'http://purl.org/dc/terms/title' not in item:
+                            title = _label_of(item)
+                            if title:
+                                item['dct:title'] = title
+            type_constrained_nodes(value)
+    elif isinstance(obj, list):
+        for item in obj:
+            type_constrained_nodes(item)
+
 def transform_author_to_agent(obj):
     if isinstance(obj, dict):
         if 'author' in obj and isinstance(obj['author'], str):
@@ -335,6 +402,7 @@ def proxy(assed_did):
         applicableLegislation = compacted.get('r5r:applicableLegislation')
         license = compacted.get('dct:license')
         propagate_hvd_to_service(compacted, hvdCategory, applicableLegislation, creator, license)
+        type_constrained_nodes(compacted)
         return jsonify(compacted), 200, {'Content-Type': 'application/ld+json'}
     except requests.exceptions.RequestException as e:
         return jsonify({
